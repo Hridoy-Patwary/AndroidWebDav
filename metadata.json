@@ -1,0 +1,6 @@
+{
+  "name": "DAVShare",
+  "description": "Simple local network WebDAV server for sharing folders and files across devices.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

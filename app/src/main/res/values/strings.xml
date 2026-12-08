@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">DAVShare</string>
+    <string name="server_status_running">Running on Local Network</string>
+    <string name="server_status_stopped">Server Stopped</string>
+    <string name="action_start_server">Start Server</string>
+    <string name="action_stop_server">Stop Server</string>
+    <string name="action_select_folder">Select Folder</string>
+    <string name="action_reset_downloads">Use Downloads</string>
+    <string name="action_copy_url">Copy URL</string>
+    <string name="action_share_url">Share</string>
+    <string name="action_how_to_connect">How to connect</string>
+    <string name="label_shared_folder">Shared Folder</string>
+    <string name="label_default_downloads">Downloads (Default)</string>
+    <string name="label_port">Port</string>
+    <string name="label_read_only">Read-only mode</string>
+    <string name="desc_read_only">Prevent other devices from editing or uploading files</string>
+    <string name="notif_channel_name">WebDAV Server</string>
+    <string name="notif_channel_desc">Shows when local WebDAV file sharing is active</string>
+    <string name="notif_title">DAVShare WebDAV Active</string>
+    <string name="notif_stop_action">Stop Server</string>
+    <string name="url_copied">WebDAV URL copied to clipboard</string>
+</resources>
