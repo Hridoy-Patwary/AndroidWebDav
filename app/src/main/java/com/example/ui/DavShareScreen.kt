@@ -74,6 +74,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -107,6 +110,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.ServerMode
 import com.example.data.ServerPreferences
 import com.example.network.LocalIpInfo
 import com.example.ui.theme.StatusActiveGreen
@@ -307,8 +311,10 @@ fun DavShareScreen(
                         ServerOptionsCard(
                             port = uiState.config.port,
                             readOnly = uiState.config.readOnly,
+                            serverMode = uiState.config.serverMode,
                             onEditPort = { showPortDialog = true },
                             onReadOnlyChanged = { viewModel.setReadOnly(it) },
+                            onServerModeChanged = { viewModel.setServerMode(it) },
                         )
                     }
                 }
@@ -354,8 +360,10 @@ fun DavShareScreen(
                         ServerOptionsCard(
                             port = uiState.config.port,
                             readOnly = uiState.config.readOnly,
+                            serverMode = uiState.config.serverMode,
                             onEditPort = { showPortDialog = true },
                             onReadOnlyChanged = { viewModel.setReadOnly(it) },
+                            onServerModeChanged = { viewModel.setServerMode(it) },
                         )
                         ActivityLogCard(
                             isRunning = uiState.runtime.isRunning,
@@ -493,7 +501,12 @@ private fun ServerHeroCard(
             if (activeUrl != null) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = if (isRunning) "WebDAV Address" else "Ready on Local Network",
+                        text = when {
+                            !isRunning -> "Ready on Local Network"
+                            uiState.runtime.serverMode == ServerMode.WEB_CLIENT -> "Web Client Address"
+                            uiState.runtime.serverMode == ServerMode.WEBDAV_ONLY -> "WebDAV Address"
+                            else -> "Web Client & WebDAV Address"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -878,12 +891,15 @@ private fun SharedFolderCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ServerOptionsCard(
     port: Int,
     readOnly: Boolean,
+    serverMode: ServerMode,
     onEditPort: () -> Unit,
     onReadOnlyChanged: (Boolean) -> Unit,
+    onServerModeChanged: (ServerMode) -> Unit,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
@@ -892,6 +908,62 @@ private fun ServerOptionsCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            // Server Mode selector
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = stringResource(R.string.label_server_mode),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = when (serverMode) {
+                            ServerMode.BOTH -> stringResource(R.string.desc_mode_both)
+                            ServerMode.WEB_CLIENT -> stringResource(R.string.desc_mode_web_ui)
+                            ServerMode.WEBDAV_ONLY -> stringResource(R.string.desc_mode_webdav)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                val modes = listOf(
+                    ServerMode.BOTH to stringResource(R.string.mode_both),
+                    ServerMode.WEB_CLIENT to stringResource(R.string.mode_web_ui),
+                    ServerMode.WEBDAV_ONLY to stringResource(R.string.mode_webdav),
+                )
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("server_mode_selector"),
+                ) {
+                    modes.forEachIndexed { index, (mode, label) ->
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
+                            onClick = { onServerModeChanged(mode) },
+                            selected = serverMode == mode,
+                            label = {
+                                Text(
+                                    text = label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            modifier = Modifier.testTag("mode_option_${mode.storageKey}"),
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f),
+                modifier = Modifier.padding(horizontal = 18.dp),
+            )
+
             // Port setting row
             Row(
                 modifier = Modifier

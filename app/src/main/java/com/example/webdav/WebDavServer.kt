@@ -1,5 +1,6 @@
 package com.example.webdav
 
+import com.example.data.ServerMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,6 +47,15 @@ class WebDavServer(
     private val port: Int,
     private val storage: DavStorage,
     private val readOnly: Boolean,
+    private val serverMode: ServerMode = ServerMode.BOTH,
+    private val mediaInspector: MediaInspector? = null,
+    private val previewProvider: VideoPreviewProvider? = null,
+    private val tagStore: ItemTagStore? = null,
+    private val progressStore: PlaybackProgressStore? = null,
+    private val generationManager: MediaGenerationManager? = null,
+    private val downloadManager: UrlDownloadManager? = null,
+    private val webClientHtmlProvider: (() -> String)? = null,
+    private val pwaAssetProvider: ((String) -> Pair<String, ByteArray>?)? = null,
     private val onActivity: (DavActivityEvent) -> Unit,
     private val onRequestCountChanged: (Long) -> Unit,
 ) {
@@ -55,6 +65,30 @@ class WebDavServer(
     private val locks = ConcurrentHashMap<String, DavLock>()
     private val eventIds = AtomicLong(0L)
     private val requestCounter = AtomicLong(0L)
+    private val apiHandler: WebClientApiHandler by lazy {
+        WebClientApiHandler(
+            storage = storage,
+            readOnly = readOnly,
+            serverMode = serverMode,
+            mediaInspector = mediaInspector,
+            previewProvider = previewProvider,
+            tagStore = tagStore,
+            progressStore = progressStore,
+            generationManager = generationManager,
+            downloadManager = downloadManager,
+            sendHeaders = { out, status, reason, hdrs, len, cls ->
+                sendHeaders(out, status, reason, hdrs + CORS_HEADERS, len, cls)
+            },
+            sendSimpleResponse = { out, status, reason, msg, cls, headOnly ->
+                sendSimpleResponse(out, status, reason, msg, cls, headOnly, extraHeaders = CORS_HEADERS)
+            },
+            copyFixedBody = ::copyFixedBody,
+            copyChunkedBody = ::copyChunkedBody,
+            drainBody = ::drainRequestBody,
+            parseByteRange = ::parseByteRange,
+            skipFully = ::skipFully,
+        )
+    }
 
     @Volatile
     var isRunning: Boolean = false
@@ -213,7 +247,47 @@ class WebDavServer(
         }
 
         val targetPath = extractTargetPath(req.rawTarget)
-        val segments = WebDavXml.decodePathSegments(targetPath)
+        val pathOnly = targetPath.substringBefore('?')
+        val queryString = req.rawTarget.substringAfter('?', "")
+
+        if (targetPath.startsWith("/__api/")) {
+            if (req.method == "OPTIONS") {
+                drainRequestBody(req.headers, input)
+                return handleOptions(output, close)
+            }
+            if (!serverMode.webClientEnabled) {
+                drainRequestBody(req.headers, input)
+                return sendSimpleResponse(output, 404, "Not Found", "Web client disabled", close, extraHeaders = CORS_HEADERS)
+            }
+            return apiHandler.handle(req.method, req.rawTarget, req.headers, input, output, close)
+        }
+
+        // PWA shell assets served at root scope
+        if (serverMode.webClientEnabled && (req.method == "GET" || req.method == "HEAD") &&
+            (pathOnly == "/manifest.webmanifest" || pathOnly == "/sw.js" || pathOnly.startsWith("/__pwa/"))
+        ) {
+            drainRequestBody(req.headers, input)
+            return handlePwaAsset(pathOnly, output, headOnly = req.method == "HEAD", close = close)
+        }
+
+        // Support POST :port?search=... (and POST / with search/query body) returning fuzzy match percentages
+        if (serverMode.webClientEnabled && req.method == "POST") {
+            val qMap = LinkedHashMap<String, String>(parseRawQuery(queryString))
+            if (!qMap.containsKey("path") && pathOnly.isNotEmpty() && pathOnly != "/") {
+                qMap["path"] = "/" + WebDavXml.decodePathSegments(pathOnly).joinToString("/")
+            }
+            return apiHandler.handleSearch(
+                method = "POST",
+                query = qMap,
+                headers = req.headers,
+                input = input,
+                output = output,
+                headOnly = false,
+                close = close,
+            )
+        }
+
+        val segments = WebDavXml.decodePathSegments(pathOnly)
 
         return when (req.method) {
             "OPTIONS" -> {
@@ -222,39 +296,68 @@ class WebDavServer(
             }
             "HEAD", "GET" -> {
                 drainRequestBody(req.headers, input)
+                val accept = req.headers["accept"]?.lowercase(Locale.US).orEmpty()
+                val hasSearchParam = queryString.contains("search=") || queryString.contains("q=")
+                if (serverMode.webClientEnabled && hasSearchParam && accept.contains("application/json")) {
+                    return apiHandler.handleSearch(
+                        method = "GET",
+                        query = parseRawQuery(queryString),
+                        headers = req.headers,
+                        input = input,
+                        output = output,
+                        headOnly = req.method == "HEAD",
+                        close = close,
+                    )
+                }
                 handleGetOrHead(req, segments, output, headOnly = req.method == "HEAD", close = close)
             }
             "PROPFIND" -> {
                 drainRequestBody(req.headers, input)
+                if (!serverMode.webDavEnabled) return sendDavDisabled(output, close)
                 handlePropFind(req, segments, output, close)
             }
             "PROPPATCH" -> {
                 drainRequestBody(req.headers, input)
+                if (!serverMode.webDavEnabled) return sendDavDisabled(output, close)
                 handlePropPatch(segments, output, close)
             }
-            "PUT" -> handlePut(req, segments, input, output, close)
+            "PUT" -> {
+                if (!serverMode.webDavEnabled) {
+                    if (req.headers["expect"]?.equals("100-continue", ignoreCase = true) != true) {
+                        drainRequestBody(req.headers, input)
+                    }
+                    return sendDavDisabled(output, close)
+                }
+                handlePut(req, segments, input, output, close)
+            }
             "MKCOL" -> {
                 drainRequestBody(req.headers, input)
+                if (!serverMode.webDavEnabled) return sendDavDisabled(output, close)
                 handleMkcol(segments, output, close)
             }
             "DELETE" -> {
                 drainRequestBody(req.headers, input)
+                if (!serverMode.webDavEnabled) return sendDavDisabled(output, close)
                 handleDelete(segments, output, close)
             }
             "COPY" -> {
                 drainRequestBody(req.headers, input)
+                if (!serverMode.webDavEnabled) return sendDavDisabled(output, close)
                 handleCopyOrMove(req, segments, isMove = false, output, close)
             }
             "MOVE" -> {
                 drainRequestBody(req.headers, input)
+                if (!serverMode.webDavEnabled) return sendDavDisabled(output, close)
                 handleCopyOrMove(req, segments, isMove = true, output, close)
             }
             "LOCK" -> {
                 drainRequestBody(req.headers, input)
+                if (!serverMode.webDavEnabled) return sendDavDisabled(output, close)
                 handleLock(req, targetPath, output, close)
             }
             "UNLOCK" -> {
                 drainRequestBody(req.headers, input)
+                if (!serverMode.webDavEnabled) return sendDavDisabled(output, close)
                 handleUnlock(req, output, close)
             }
             else -> {
@@ -262,6 +365,16 @@ class WebDavServer(
                 sendSimpleResponse(output, 405, "Method Not Allowed", "Method not allowed", close)
             }
         }
+    }
+
+    private fun sendDavDisabled(output: OutputStream, close: Boolean): Int {
+        return sendSimpleResponse(
+            output,
+            403,
+            "Forbidden",
+            "WebDAV file manager access is disabled in Web UI only mode",
+            close,
+        )
     }
 
     private fun extractTargetPath(rawTarget: String): String {
@@ -273,15 +386,70 @@ class WebDavServer(
     }
 
     private fun handleOptions(output: OutputStream, close: Boolean): Int {
-        val headers = mapOf(
-            "DAV" to "1, 2",
-            "Allow" to "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, LOCK, UNLOCK",
-            "MS-Author-Via" to "DAV",
-            "Accept-Ranges" to "bytes",
-        )
+        val headers = LinkedHashMap<String, String>(CORS_HEADERS)
+        if (serverMode.webDavEnabled) {
+            headers["DAV"] = "1, 2"
+            headers["Allow"] = "OPTIONS, GET, HEAD, POST, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, LOCK, UNLOCK"
+            headers["MS-Author-Via"] = "DAV"
+            headers["Accept-Ranges"] = "bytes"
+        } else {
+            headers["Allow"] = "OPTIONS, GET, HEAD, POST"
+            headers["Accept-Ranges"] = "bytes"
+        }
         sendHeaders(output, 200, "OK", headers, contentLength = 0, close = close)
         output.flush()
         return 200
+    }
+
+    private fun handlePwaAsset(
+        pathOnly: String,
+        output: OutputStream,
+        headOnly: Boolean,
+        close: Boolean,
+    ): Int {
+        val provided = pwaAssetProvider?.invoke(pathOnly) ?: defaultPwaAsset(pathOnly)
+            ?: return sendSimpleResponse(output, 404, "Not Found", "Not found", close, headOnly)
+        val (contentType, bytes) = provided
+        val headers = LinkedHashMap<String, String>().apply {
+            put("Content-Type", contentType)
+            put("Cache-Control", if (pathOnly == "/sw.js") "no-cache" else "public, max-age=86400")
+            if (pathOnly == "/sw.js") {
+                put("Service-Worker-Allowed", "/")
+            }
+        }
+        sendHeaders(output, 200, "OK", headers, bytes.size.toLong(), close)
+        if (!headOnly) output.write(bytes)
+        output.flush()
+        return 200
+    }
+
+    private fun defaultPwaAsset(pathOnly: String): Pair<String, ByteArray>? = when (pathOnly) {
+        "/manifest.webmanifest" -> {
+            "application/manifest+json; charset=utf-8" to DEFAULT_MANIFEST_JSON.toByteArray(Charsets.UTF_8)
+        }
+        "/sw.js" -> {
+            "application/javascript; charset=utf-8" to DEFAULT_SW_JS.toByteArray(Charsets.UTF_8)
+        }
+        "/__pwa/icon.svg" -> {
+            "image/svg+xml; charset=utf-8" to DEFAULT_PWA_ICON_SVG.toByteArray(Charsets.UTF_8)
+        }
+        else -> null
+    }
+
+    private fun parseRawQuery(rawQuery: String): Map<String, String> {
+        if (rawQuery.isBlank()) return emptyMap()
+        val map = LinkedHashMap<String, String>()
+        for (pair in rawQuery.split('&')) {
+            if (pair.isBlank()) continue
+            val key = WebDavXml.percentDecode(pair.substringBefore('=').replace('+', ' '))
+            val value = if (pair.contains('=')) {
+                WebDavXml.percentDecode(pair.substringAfter('=').replace('+', ' '))
+            } else {
+                ""
+            }
+            map[key] = value
+        }
+        return map
     }
 
     private fun handleGetOrHead(
@@ -296,8 +464,13 @@ class WebDavServer(
         val info = node.info
 
         if (info.isDirectory) {
-            val children = node.listChildren()
-            val html = WebDavXml.buildHtmlDirectoryPage(storage.displayName, segments, children)
+            val useWebClient = serverMode.webClientEnabled && webClientHtmlProvider != null
+            val html = if (useWebClient) {
+                webClientHtmlProvider!!.invoke()
+            } else {
+                val children = node.listChildren()
+                WebDavXml.buildHtmlDirectoryPage(storage.displayName, segments, children)
+            }
             val bytes = html.toByteArray(Charsets.UTF_8)
             val headers = mapOf(
                 "Content-Type" to "text/html; charset=utf-8",
@@ -751,13 +924,21 @@ class WebDavServer(
         message: String,
         close: Boolean,
         headOnly: Boolean = false,
+        extraHeaders: Map<String, String> = emptyMap(),
     ): Int {
         val body = message.toByteArray(Charsets.UTF_8)
+        val headers = if (extraHeaders.isEmpty()) {
+            mapOf("Content-Type" to "text/plain; charset=utf-8")
+        } else {
+            LinkedHashMap<String, String>(extraHeaders).apply {
+                put("Content-Type", "text/plain; charset=utf-8")
+            }
+        }
         sendHeaders(
             output,
             statusCode,
             reason,
-            mapOf("Content-Type" to "text/plain; charset=utf-8"),
+            headers,
             body.size.toLong(),
             close,
         )
@@ -769,7 +950,63 @@ class WebDavServer(
     }
 }
 
+private val CORS_HEADERS = mapOf(
+    "Access-Control-Allow-Origin" to "*",
+    "Access-Control-Allow-Methods" to "GET, POST, PUT, DELETE, OPTIONS, HEAD",
+    "Access-Control-Allow-Headers" to "Content-Type, Authorization, Range",
+    "Access-Control-Max-Age" to "86400",
+)
+
 private fun nullOutputStream(): OutputStream = object : OutputStream() {
     override fun write(b: Int) = Unit
     override fun write(b: ByteArray, off: Int, len: Int) = Unit
 }
+
+private const val DEFAULT_MANIFEST_JSON = """{
+  "name": "DAVShare Web Client",
+  "short_name": "DAVShare",
+  "description": "Browse, stream, tag, and download files from your local DAVShare server.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#090f15",
+  "theme_color": "#0ea5e9",
+  "icons": [
+    {"src": "/__pwa/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+    {"src": "/__pwa/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+    {"src": "/__pwa/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
+  ]
+}"""
+
+private const val DEFAULT_SW_JS = """const CACHE_NAME = 'davshare-shell-v1';
+const SHELL = ['/', '/manifest.webmanifest', '/__pwa/icon.svg'];
+self.addEventListener('install', e => {
+  self.skipWaiting();
+  e.waitUntil(caches.open(CACHE_NAME).then(c => c.addAll(SHELL)).catch(() => {}));
+});
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', e => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.pathname.startsWith('/__api/')) return;
+  if (req.mode === 'navigate') {
+    e.respondWith(fetch(req).catch(() => caches.match('/')));
+    return;
+  }
+  if (url.pathname === '/manifest.webmanifest' || url.pathname.startsWith('/__pwa/')) {
+    e.respondWith(caches.match(req).then(hit => hit || fetch(req)));
+  }
+});"""
+
+private const val DEFAULT_PWA_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#06b6d4"/><stop offset="100%" stop-color="#0284c7"/></linearGradient></defs>
+  <rect width="512" height="512" rx="112" fill="#0b1219"/>
+  <rect x="44" y="44" width="424" height="424" rx="88" fill="url(#g)" fill-opacity="0.16" stroke="url(#g)" stroke-width="14"/>
+  <path d="M128 190a32 32 0 0 1 32-32h72l32 38h88a32 32 0 0 1 32 32v110a32 32 0 0 1-32 32H160a32 32 0 0 1-32-32z" fill="url(#g)"/>
+  <circle cx="256" cy="284" r="30" fill="#0b1219"/>
+  <path d="M246 270l28 14-28 14z" fill="#38bdf8"/>
+</svg>"""
+

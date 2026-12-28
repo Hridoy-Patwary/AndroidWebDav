@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DAVShare Companion</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" id="statusDot" title="Disconnected"></span>
+      <span class="brand-title">DAVShare</span>
+      <span class="brand-sub" id="statusText">Not connected</span>
+    </div>
+    <button id="openWebBtn" class="ghost-btn" title="Open Web Client">Open ↗</button>
+  </header>
+
+  <!-- Server Connection -->
+  <section class="card server-card">
+    <div class="row">
+      <input
+        id="serverUrlInput"
+        type="text"
+        placeholder="http://192.168.1.50:6464"
+        spellcheck="false"
+        autocomplete="off"
+      />
+      <button id="connectBtn" class="btn-primary">Connect</button>
+    </div>
+  </section>
+
+  <!-- Folder Upload Dropdown -->
+  <section class="card">
+    <div class="section-head">
+      <span>Upload to Server</span>
+      <button id="refreshFoldersBtn" class="ghost-btn" title="Refresh folders">↻</button>
+    </div>
+    <div class="field-group">
+      <label for="uploadFolderSelect">Target Folder</label>
+      <select id="uploadFolderSelect">
+        <option value="/">/ (Root)</option>
+      </select>
+    </div>
+    <div id="dropZone" class="drop-zone">
+      <input id="fileInput" type="file" multiple hidden />
+      <span>Drop files here or <strong>click to pick</strong></span>
+    </div>
+    <div id="uploadStatus" class="progress-wrap hidden">
+      <div class="progress-label">
+        <span id="uploadFileName">Uploading…</span>
+        <span id="uploadPercent">0%</span>
+      </div>
+      <div class="progress-bar"><div id="uploadFill" class="progress-fill"></div></div>
+    </div>
+  </section>
+
+  <!-- Multi-word Fuzzy Search -->
+  <section class="card">
+    <div class="section-head">
+      <span>Search Files</span>
+      <span id="searchCount" class="muted"></span>
+    </div>
+    <div class="row">
+      <input
+        id="searchInput"
+        type="search"
+        placeholder="Search file names (e.g. honey bun)"
+        autocomplete="off"
+      />
+      <button id="searchBtn" class="btn-secondary">Search</button>
+    </div>
+    <ul id="searchResults" class="item-list"></ul>
+  </section>
+
+  <!-- Stream / MP4 URL Detect & Download -->
+  <section class="card">
+    <div class="section-head">
+      <span>Detected Streams &amp; MP4s</span>
+      <div class="head-actions">
+        <button id="scanPageBtn" class="ghost-btn" title="Ask server to probe this page">Scan Page</button>
+        <button id="clearStreamsBtn" class="ghost-btn" title="Clear detected list">Clear</button>
+      </div>
+    </div>
+
+    <ul id="streamList" class="item-list stream-list"></ul>
+
+    <div class="download-form">
+      <input
+        id="downloadUrlInput"
+        type="text"
+        placeholder="Paste video, .m3u8, or streaming page URL"
+        spellcheck="false"
+      />
+      <div class="row">
+        <input id="downloadNameInput" type="text" placeholder="File name (optional)" />
+        <button id="downloadBtn" class="btn-primary">Download</button>
+      </div>
+    </div>
+
+    <div id="probeResults" class="hidden">
+      <div class="muted probe-title" id="probeTitle"></div>
+      <select id="probeOptionSelect"></select>
+    </div>
+
+    <ul id="taskList" class="item-list task-list"></ul>
+  </section>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

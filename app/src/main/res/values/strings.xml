@@ -19,4 +19,11 @@
     <string name="notif_title">DAVShare WebDAV Active</string>
     <string name="notif_stop_action">Stop Server</string>
     <string name="url_copied">WebDAV URL copied to clipboard</string>
+    <string name="label_server_mode">Server Mode</string>
+    <string name="mode_both">Both</string>
+    <string name="mode_web_ui">Web UI</string>
+    <string name="mode_webdav">WebDAV</string>
+    <string name="desc_mode_both">Browser Web Client with thumbnails &amp; sorting plus file manager WebDAV</string>
+    <string name="desc_mode_web_ui">Browser Web Client only (file manager WebDAV methods disabled)</string>
+    <string name="desc_mode_webdav">Classic WebDAV only for Windows, macOS, Linux, or mobile file managers</string>
 </resources>

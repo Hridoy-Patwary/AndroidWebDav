@@ -25,6 +25,7 @@ data class ServerConfig(
     val folderDisplayName: String = "Downloads",
     val port: Int = 8080,
     val readOnly: Boolean = false,
+    val serverMode: ServerMode = ServerMode.BOTH,
 )
 
 class ServerPreferences(private val context: Context) {
@@ -34,6 +35,7 @@ class ServerPreferences(private val context: Context) {
         val FOLDER_NAME = stringPreferencesKey("folder_name")
         val PORT = intPreferencesKey("port")
         val READ_ONLY = booleanPreferencesKey("read_only")
+        val SERVER_MODE = stringPreferencesKey("server_mode")
     }
 
     val configFlow: Flow<ServerConfig> = context.dataStore.data.map { prefs ->
@@ -42,6 +44,7 @@ class ServerPreferences(private val context: Context) {
             folderDisplayName = prefs[Keys.FOLDER_NAME] ?: "Downloads",
             port = prefs[Keys.PORT] ?: 8080,
             readOnly = prefs[Keys.READ_ONLY] ?: false,
+            serverMode = ServerMode.fromKey(prefs[Keys.SERVER_MODE]),
         )
     }
 
@@ -68,6 +71,12 @@ class ServerPreferences(private val context: Context) {
     suspend fun setReadOnly(readOnly: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[Keys.READ_ONLY] = readOnly
+        }
+    }
+
+    suspend fun setServerMode(mode: ServerMode) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.SERVER_MODE] = mode.storageKey
         }
     }
 

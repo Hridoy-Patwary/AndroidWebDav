@@ -24,6 +24,8 @@ data class DavNodeInfo(
 
 interface DavNodeHandle {
     val info: DavNodeInfo
+    val backingFile: File? get() = null
+    val contentUri: android.net.Uri? get() = null
     fun listChildren(): List<DavNodeHandle>
     fun openInputStream(): InputStream?
     fun openOutputStream(): OutputStream?
@@ -114,6 +116,9 @@ class FileDavStorage(
         val file: File,
         private val overrideName: String,
     ) : DavNodeHandle {
+        override val backingFile: File
+            get() = file
+
         override val info: DavNodeInfo
             get() {
                 val isDir = file.isDirectory
@@ -327,6 +332,9 @@ class SafDavStorage(
     ) : DavNodeHandle {
         private val docUri: Uri
             get() = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+
+        override val contentUri: Uri
+            get() = docUri
 
         override fun listChildren(): List<DavNodeHandle> {
             if (!info.isDirectory) return emptyList()

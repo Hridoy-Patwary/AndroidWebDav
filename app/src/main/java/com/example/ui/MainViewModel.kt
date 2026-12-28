@@ -140,6 +140,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setServerMode(mode: com.example.data.ServerMode) {
+        viewModelScope.launch {
+            prefs.setServerMode(mode)
+            WebDavService.restartIfRunning(getApplication())
+        }
+    }
+
     fun clearError() {
         WebDavService.clearError()
     }
